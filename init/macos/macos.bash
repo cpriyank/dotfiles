@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 # ~/.macos — https://mths.be/macos
+# Also see https://sxyz.blog/macos-setup/
 
 # Close any open System Preferences panes, to prevent them from overriding
 # settings we’re about to change
@@ -11,6 +12,15 @@ sudo -v
 
 # Keep-alive: update existing `sudo` time stamp until `.macos` has finished
 while true; do sudo -n true; sleep 60; kill -0 "$$" || exit; done 2>/dev/null &
+
+# 1. Force Column View (clmv) as the global default for all Finder windows
+defaults write com.apple.finder FXPreferredViewStyle -string "clmv"
+
+# 2. Enforce "Arrange By: Name" globally so Icon View snaps to a grid automatically
+defaults write com.apple.finder FXPreferredGroupBy -string "Name"
+
+# 3. Clear any existing .DS_Store files in your Vault so old view states don't override the global default
+find ~/Vault -name ".DS_Store" -type f -delete
 
 ###############################################################################
 # General UI/UX                                                               #
