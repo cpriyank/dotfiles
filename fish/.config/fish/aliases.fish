@@ -10,7 +10,7 @@ function fs
 end
 
 function v
-	eval $EDITOR $argv
+	command $EDITOR $argv
 end
 
 function l

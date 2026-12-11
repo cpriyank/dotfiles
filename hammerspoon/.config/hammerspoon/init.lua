@@ -6,50 +6,8 @@
 -- ============================================================
 
 -- ===== Focus Follows Mouse (FFM) =====
-local function windowUnderMouse()
-	local pos = hs.mouse.absolutePosition()
-	local screen = hs.mouse.getCurrentScreen()
-
-	for _, win in ipairs(hs.window.orderedWindows()) do
-		if win and win:isStandard() and win:screen() == screen and (not win:isFullScreen()) then
-			local f = win:frame()
-			if pos.x >= f.x and pos.x < (f.x + f.w) and pos.y >= f.y and pos.y < (f.y + f.h) then
-				return win
-			end
-		end
-	end
-
-	return nil
-end
-
-local lastFocusedId = nil
-
-hs.eventtap
-	.new({ hs.eventtap.event.types.mouseMoved }, function(_)
-		-- Don't change focus while dragging/selecting
-		local buttons = hs.eventtap.checkMouseButtons()
-		if buttons.left or buttons.right or buttons.middle then
-			return false
-		end
-
-		local win = windowUnderMouse()
-		if not win then
-			return false
-		end
-
-		local id = win:id()
-		if id and id ~= lastFocusedId then
-			lastFocusedId = id
-
-			local focused = hs.window.focusedWindow()
-			if (not focused) or focused:id() ~= id then
-				win:focus()
-			end
-		end
-
-		return false
-	end)
-	:start()
+-- Removed: was an hs.eventtap on mouseMoved calling windowUnderMouse()
+-- (hs.window.orderedWindows() + per-window AX checks) on every pixel.
 
 -- ===== Clipboard history =====
 hs.loadSpoon("TextClipboardHistory")
@@ -96,7 +54,14 @@ function clip:_processSelectedItem(value)
 	origProcess(self, value)
 end
 
+clip.frequency = 0.8
 clip:start()
+-- NOTE (2026-10-11): reverted hs.pasteboard.watcher migration — it broke
+-- history because the watcher object was stored in a `local` and got
+-- garbage-collected after init.lua finished, so the callback stopped firing
+-- and no new copies were recorded. Stock Spoon timer is proven and its cost
+-- is negligible (3 Lua calls per 10s in sample). Do not re-add watcher
+-- without keeping a global reference (e.g. _G.pbWatcher).
 
 -- Theme + sizing for the chooser (created inside :start()).
 clip.selectorobj
@@ -125,21 +90,53 @@ local singleKey = spoon.RecursiveBinder.singleKey
 -- shorthand the user might actually type (e.g. "dnd" for Focus). Tags here are
 -- merged with auto-discovered ones, not a replacement.
 local paneOverrides = {
-	["com.apple.Focus-Settings.extension"]            = { tags = "dnd" },
-	["com.apple.Displays-Settings.extension"]         = { name = "Displays" },
-	["com.apple.systempreferences.AppleIDSettings"]   = { name = "Apple ID" },
+	["com.apple.Focus-Settings.extension"] = { tags = "dnd" },
+	["com.apple.Displays-Settings.extension"] = { name = "Displays" },
+	["com.apple.systempreferences.AppleIDSettings"] = { name = "Apple ID" },
 }
 
 -- Sub-pane anchors (can't be auto-discovered since they're internal to a pane).
 local subPanes = {
-	{ name = "Night Shift",            url = "x-apple.systempreferences:com.apple.preference.displays?nightShift",             tags = "display blue light evening" },
-	{ name = "Camera Privacy",         url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera",         tags = "permissions video webcam" },
-	{ name = "Microphone Privacy",     url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",     tags = "permissions audio recording" },
-	{ name = "Screen Recording",       url = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",  tags = "permissions capture" },
-	{ name = "Accessibility Permissions", url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility", tags = "permissions a11y hammerspoon" },
-	{ name = "Full Disk Access",       url = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",       tags = "permissions filesystem" },
-	{ name = "Automation Access",      url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",     tags = "permissions applescript" },
-	{ name = "Input Monitoring",       url = "x-apple.systempreferences:com.apple.preference.security?Privacy_InputMonitoring", tags = "permissions keystroke" },
+	{
+		name = "Night Shift",
+		url = "x-apple.systempreferences:com.apple.preference.displays?nightShift",
+		tags = "display blue light evening",
+	},
+	{
+		name = "Camera Privacy",
+		url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera",
+		tags = "permissions video webcam",
+	},
+	{
+		name = "Microphone Privacy",
+		url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+		tags = "permissions audio recording",
+	},
+	{
+		name = "Screen Recording",
+		url = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+		tags = "permissions capture",
+	},
+	{
+		name = "Accessibility Permissions",
+		url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+		tags = "permissions a11y hammerspoon",
+	},
+	{
+		name = "Full Disk Access",
+		url = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
+		tags = "permissions filesystem",
+	},
+	{
+		name = "Automation Access",
+		url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
+		tags = "permissions applescript",
+	},
+	{
+		name = "Input Monitoring",
+		url = "x-apple.systempreferences:com.apple.preference.security?Privacy_InputMonitoring",
+		tags = "permissions keystroke",
+	},
 }
 
 -- Title-case and CamelCase-split a derived name string.
@@ -161,7 +158,9 @@ local function deriveDisplayName(bundleID)
 end
 
 local function looksLikeLocalizationKey(s)
-	if not s or s == "" then return true end
+	if not s or s == "" then
+		return true
+	end
 	-- All caps with underscores = localization key (e.g. "ICLOUD_SCENE_LABEL")
 	return s:match("^[%u_]+$") ~= nil
 end
@@ -178,7 +177,9 @@ local function preferredLocales()
 	end
 	local current = hs.host.locale.current and hs.host.locale.current()
 	add(current)
-	if current then add(current:match("^([%a]+)")) end
+	if current then
+		add(current:match("^([%a]+)"))
+	end
 	add("en")
 	add("en_US")
 	add("Base")
@@ -190,7 +191,9 @@ local LOCALES = preferredLocales()
 -- Read a settings extension's bundled searchTerms plist; returns the parsed
 -- table or nil. The file lives at Contents/Resources/<locale>.lproj/<name>.searchTerms.
 local function readSearchTerms(extensionPath, fileName)
-	if not fileName or fileName == "" then return nil end
+	if not fileName or fileName == "" then
+		return nil
+	end
 	for _, locale in ipairs(LOCALES) do
 		local path = extensionPath .. "/Contents/Resources/" .. locale .. ".lproj/" .. fileName .. ".searchTerms"
 		if hs.fs.attributes(path) then
@@ -203,9 +206,13 @@ end
 -- Walk a parsed searchTerms plist and collect titles + comma-separated index
 -- keywords into a single space-joined tag string. De-duplicates case-insensitively.
 local function tagsFromSearchTerms(data)
-	if type(data) ~= "table" or type(data.Main) ~= "table" then return "" end
+	if type(data) ~= "table" or type(data.Main) ~= "table" then
+		return ""
+	end
 	local entries = data.Main.localizableStrings
-	if type(entries) ~= "table" then return "" end
+	if type(entries) ~= "table" then
+		return ""
+	end
 	local out, seen = {}, {}
 	local function push(s)
 		s = s and s:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
@@ -228,9 +235,13 @@ end
 local function discoverSettingsPanes()
 	local panes = {}
 	local root = "/System/Library/ExtensionKit/Extensions"
-	if not hs.fs.attributes(root) then return panes end
+	if not hs.fs.attributes(root) then
+		return panes
+	end
 	local handle = io.popen("/bin/ls -1 " .. ("%q"):format(root) .. " 2>/dev/null")
-	if not handle then return panes end
+	if not handle then
+		return panes
+	end
 	for entry in handle:lines() do
 		if entry:sub(-6) == ".appex" then
 			local extensionPath = root .. "/" .. entry
@@ -249,7 +260,8 @@ local function discoverSettingsPanes()
 								name = deriveDisplayName(bundleID)
 							end
 						end
-						local autoTags = tagsFromSearchTerms(readSearchTerms(extensionPath, settingsAttrs.searchTermsFileName))
+						local autoTags =
+							tagsFromSearchTerms(readSearchTerms(extensionPath, settingsAttrs.searchTermsFileName))
 						local tags = autoTags
 						if override.tags and override.tags ~= "" then
 							tags = (tags ~= "" and (tags .. " ") or "") .. override.tags
@@ -273,7 +285,9 @@ end
 local launcherFrecency = hs.settings.get("launcher.frecency") or {}
 local function frecencyOf(id)
 	local e = launcherFrecency[id]
-	if not e then return 0 end
+	if not e then
+		return 0
+	end
 	local days = (os.time() - e.last) / 86400
 	return e.count * math.exp(-0.05 * days)
 end
@@ -289,9 +303,13 @@ local launcherItems = {}
 local launcherActions = {} -- id → fn (kept out of chooser data so it stays NSObject-serializable)
 
 local function discoverAppsAt(root, depth)
-	if not root or not hs.fs.attributes(root) then return end
+	if not root or not hs.fs.attributes(root) then
+		return
+	end
 	local handle = io.popen("/bin/ls -1 " .. ("%q"):format(root) .. " 2>/dev/null")
-	if not handle then return end
+	if not handle then
+		return
+	end
 	for entry in handle:lines() do
 		if entry and entry:sub(1, 1) ~= "." then
 			local path = root .. "/" .. entry
@@ -329,7 +347,9 @@ local function buildLauncherItems()
 		local id = "settings:" .. pane.url
 		local tags = pane.tags or ""
 		local subText = "System Settings"
-		if tags ~= "" then subText = subText .. " · " .. tags end
+		if tags ~= "" then
+			subText = subText .. " · " .. tags
+		end
 		table.insert(launcherItems, {
 			id = id,
 			text = pane.name,
@@ -351,10 +371,14 @@ end
 
 local launcherChooser = hs.chooser
 	.new(function(choice)
-		if not choice or not choice.id then return end
+		if not choice or not choice.id then
+			return
+		end
 		recordLauncherHit(choice.id)
 		local fn = launcherActions[choice.id]
-		if fn then fn() end
+		if fn then
+			fn()
+		end
 	end)
 	:bgDark(true)
 	:rows(12)
@@ -597,9 +621,13 @@ local function showVimStatus()
 end
 
 local function vimExit()
-	if not vimActive then return end
+	if not vimActive then
+		return
+	end
 	vimActive = false
-	if vimEventTap then vimEventTap:stop() end
+	if vimEventTap then
+		vimEventTap:stop()
+	end
 	if vimAlertId then
 		hs.alert.closeSpecific(vimAlertId)
 		vimAlertId = nil
@@ -624,7 +652,9 @@ end
 local function vimMove(key, mods)
 	return function()
 		local m = mods and { table.unpack(mods) } or {}
-		if vimVisual then table.insert(m, "shift") end
+		if vimVisual then
+			table.insert(m, "shift")
+		end
 		vimInject(m, key)
 	end
 end
@@ -665,9 +695,9 @@ local vimNormal = {
 }
 
 local vimShift = {
-	["4"] = vimMove("right", { "cmd" }),       -- $
-	g = vimMove("down", { "cmd" }),            -- G
-	n = vimAction("g", { "cmd", "shift" }),    -- N
+	["4"] = vimMove("right", { "cmd" }), -- $
+	g = vimMove("down", { "cmd" }), -- G
+	n = vimAction("g", { "cmd", "shift" }), -- N
 }
 
 local ESCAPE_KEYCODE = hs.keycodes.map.escape
@@ -690,21 +720,29 @@ local function vimEventHandler(event)
 	end
 
 	local char = event:getCharacters(true)
-	if not char or char == "" then return false end
+	if not char or char == "" then
+		return false
+	end
 	char = char:lower()
 
 	local handler = flags.shift and vimShift[char] or vimNormal[char]
-	if handler then handler() end
+	if handler then
+		handler()
+	end
 
 	-- Consume any alphanumeric / punctuation so stray keys don't type into
 	-- the focused app while in vim mode. Pass through everything else
 	-- (arrow keys, function keys, etc.).
-	if char:match("^[%w/]$") then return true end
+	if char:match("^[%w/]$") then
+		return true
+	end
 	return false
 end
 
 local function vimEnter()
-	if vimActive then return end
+	if vimActive then
+		return
+	end
 	vimActive = true
 	vimVisual = false
 	showVimStatus()
