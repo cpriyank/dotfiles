@@ -1,20 +1,21 @@
 { config, pkgs, ... }:
 
 {
-	home.username = "{{HOME_MANAGER_USERNAME}}";
-	home.homeDirectory = "{{HOME_MANAGER_HOME_DIRECTORY}}";
+	home.username = "lewstherin";
+	home.homeDirectory = "/Users/lewstherin";
 	home.enableNixpkgsReleaseCheck = false;
 	home.stateVersion = "25.11"; # Do not change - set when first created
 
 	home.packages = with pkgs; [
 		android-tools
-		awscli2
 		btop
-		cargo
+		basedpyright
 		cmus
 		coreutils
 		delta
+		deno
 		espeak-ng
+		exiftool
 		fd
 		ffmpeg
 		gdu
@@ -24,6 +25,7 @@
 		gping
 		gradle
 		graphicsmagick
+		graphviz
 		imagemagick
 		jdk17
 		jq
@@ -33,25 +35,28 @@
 		localsend
 		lsd
 		luajit
-		mpv
+		mpv-unwrapped
+		neovide
 		neovim
 		nerd-fonts._0xproto
 		nodejs
 		pandoc
-		pnpm
-		postgresql
-		pyright
-		rclone
+	        rclone
 		ripgrep
 		rsync
-		rustc
 		sad
 		sox
 		stow
-		syncthing
+		(texliveSmall.withPackages (ps: with ps; [
+    titlesec
+    enumitem
+    latexmk
+    cm-super
+  ]))
 		tmux
-		tmuxPlugins.extrakto
+		transmission_4-qt
 		trash-cli
+		typst
 		uv
 		vim
 		yazi
@@ -63,7 +68,6 @@
 	};
 
 	programs.bat.enable = true;
-	programs.direnv.enable = true;
 	programs.fzf.enable = true;
 	programs.zoxide.enable = true;
 
