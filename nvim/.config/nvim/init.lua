@@ -1,3 +1,55 @@
+-- [[ Startup Error Handling ]]
+-- Log errors to a file instead of breaking nvim completely
+local log_file = vim.fn.stdpath("log") .. "/nvim-startup.log"
+local function log_error(msg)
+	local f = io.open(log_file, "a")
+	if f then
+		f:write(os.date("[%Y-%m-%d %H:%M:%S] ") .. msg .. "\n")
+		f:close()
+	end
+end
+
+-- Wrap the entire config in pcall and log errors
+local function safe_require(module)
+	local ok, result = pcall(require, module)
+	if not ok then
+		local msg = "Failed to require '" .. module .. "': " .. tostring(result)
+		log_error(msg)
+		vim.schedule(function()
+			vim.notify(msg, vim.log.levels.ERROR)
+		end)
+		return nil
+	end
+	return result
+end
+
+-- Global error handler for deferred errors
+vim.api.nvim_create_autocmd("VimEnter", {
+	once = true,
+	callback = function()
+		-- Check for startup errors in the log file
+		if vim.fn.filereadable(log_file) == 1 then
+			local lines = vim.fn.readfile(log_file)
+			-- Show only errors from the last 5 seconds
+			local recent = {}
+			local now = os.time()
+			for _, line in ipairs(lines) do
+				local ts = line:match("%[(%d+%-%d+%-%d+ %d+:%d+:%d+)%]")
+				if ts then
+					-- Simple check: if it contains today's date, show it
+					local today = os.date("%Y-%m-%d")
+					if line:find(today, 1, true) then
+						table.insert(recent, line)
+					end
+				end
+			end
+			if #recent > 0 and #recent <= 10 then
+				vim.notify("Startup errors logged to: " .. log_file, vim.log.levels.WARN)
+			end
+		end
+	end,
+})
+
 -- Set <space> as the leader key
 vim.g.mapleader = " "
 vim.g.maplocalleader = " "
@@ -102,9 +154,27 @@ end
 vim.opt.rtp:prepend(lazypath)
 
 -- [[ Configure and install plugins ]]
-require("lazy").setup({
+local lazy_ok, lazy = pcall(require, "lazy")
+if not lazy_ok then
+	log_error("Failed to load lazy.nvim: " .. tostring(lazy))
+	vim.notify("Failed to load lazy.nvim - check " .. log_file, vim.log.levels.ERROR)
+	return
+end
+
+lazy.setup({
 	-- Detect tabstop and shiftwidth automatically
 	"tpope/vim-sleuth",
+
+	-- CSV file handling
+	{
+		"chrisbra/csv.vim",
+		event = { "BufReadPre *.csv", "BufNewFile *.csv" },
+		init = function()
+			vim.g.csv_highlight_column = "y"
+			vim.g.csv_no_progress = 1
+			vim.g.csv_arrange_align = "l*"
+		end,
+	},
 
 	{
 		"zbirenbaum/copilot.lua",
@@ -266,7 +336,8 @@ require("lazy").setup({
 	-- Main LSP Configuration
 	{
 		"neovim/nvim-lspconfig",
-		event = { "BufReadPre", "BufNewFile" },
+		ft = "python", -- Load immediately for Python
+		event = { "BufReadPost", "BufNewFile" }, -- Lazy load for other filetypes
 		dependencies = {
 			{ "williamboman/mason.nvim", config = true },
 			"williamboman/mason-lspconfig.nvim",
@@ -282,22 +353,31 @@ require("lazy").setup({
 						vim.keymap.set(mode, keys, func, { buffer = event.buf, desc = "LSP: " .. desc })
 					end
 
-					map("gd", require("telescope.builtin").lsp_definitions, "[G]oto [D]efinition")
-					map("gr", require("telescope.builtin").lsp_references, "[G]oto [R]eferences")
-					map("gI", require("telescope.builtin").lsp_implementations, "[G]oto [I]mplementation")
-					map("<leader>D", require("telescope.builtin").lsp_type_definitions, "Type [D]efinition")
-					map("<leader>ds", require("telescope.builtin").lsp_document_symbols, "[D]ocument [S]ymbols")
-					map(
-						"<leader>ws",
-						require("telescope.builtin").lsp_dynamic_workspace_symbols,
-						"[W]orkspace [S]ymbols"
-					)
+					-- Wrap telescope calls in functions to avoid force-loading on LSP attach
+					map("gd", function()
+						require("telescope.builtin").lsp_definitions()
+					end, "[G]oto [D]efinition")
+					map("gr", function()
+						require("telescope.builtin").lsp_references()
+					end, "[G]oto [R]eferences")
+					map("gI", function()
+						require("telescope.builtin").lsp_implementations()
+					end, "[G]oto [I]mplementation")
+					map("<leader>D", function()
+						require("telescope.builtin").lsp_type_definitions()
+					end, "Type [D]efinition")
+					map("<leader>ds", function()
+						require("telescope.builtin").lsp_document_symbols()
+					end, "[D]ocument [S]ymbols")
+					map("<leader>ws", function()
+						require("telescope.builtin").lsp_dynamic_workspace_symbols()
+					end, "[W]orkspace [S]ymbols")
 					map("<leader>rn", vim.lsp.buf.rename, "[R]e[n]ame")
 					map("<leader>ca", vim.lsp.buf.code_action, "[C]ode [A]ction", { "n", "x" })
 					map("gD", vim.lsp.buf.declaration, "[G]oto [D]eclaration")
 
 					local client = vim.lsp.get_client_by_id(event.data.client_id)
-					if client and client.supports_method(vim.lsp.protocol.Methods.textDocument_documentHighlight) then
+					if client and client:supports_method(vim.lsp.protocol.Methods.textDocument_documentHighlight) then
 						local highlight_augroup =
 							vim.api.nvim_create_augroup("kickstart-lsp-highlight", { clear = false })
 						vim.api.nvim_create_autocmd({ "CursorHold", "CursorHoldI" }, {
@@ -319,7 +399,7 @@ require("lazy").setup({
 						})
 					end
 
-					if client and client.supports_method(vim.lsp.protocol.Methods.textDocument_inlayHint) then
+					if client and client:supports_method(vim.lsp.protocol.Methods.textDocument_inlayHint) then
 						map("<leader>th", function()
 							vim.lsp.inlay_hint.enable(not vim.lsp.inlay_hint.is_enabled({ bufnr = event.buf }))
 						end, "[T]oggle Inlay [H]ints")
@@ -327,7 +407,12 @@ require("lazy").setup({
 				end,
 			})
 
-			local capabilities = require("blink.cmp").get_lsp_capabilities()
+			-- Use pcall to avoid forcing blink.cmp to load synchronously
+			local capabilities = vim.lsp.protocol.make_client_capabilities()
+			local ok, blink = pcall(require, "blink.cmp")
+			if ok then
+				capabilities = blink.get_lsp_capabilities(capabilities)
+			end
 
 			local servers = {
 				lua_ls = {
@@ -385,11 +470,21 @@ require("lazy").setup({
 		},
 	},
 
+	-- id3 tag editor for music
+	{
+		"https://gitlab.com/itaranto/id3.nvim",
+		version = "*",
+		opts = {
+			-- Your options.
+		},
+	},
+
 	-- Autocompletion via blink.cmp
 	{
 		"saghen/blink.cmp",
 		version = "1.*",
-		event = "InsertEnter",
+		ft = "python", -- Load immediately for Python
+		event = "InsertEnter", -- Lazy load for other filetypes
 		dependencies = {
 			"rafamadriz/friendly-snippets",
 		},
@@ -399,7 +494,9 @@ require("lazy").setup({
 				["<CR>"] = { "select_and_accept", "fallback" },
 				["<Tab>"] = {
 					function(cmp)
-						if cmp.snippet_active() then return cmp.accept() end
+						if cmp.snippet_active() then
+							return cmp.accept()
+						end
 						return cmp.select_and_accept()
 					end,
 					"snippet_forward",
