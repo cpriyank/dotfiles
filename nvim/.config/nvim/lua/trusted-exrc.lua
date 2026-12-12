@@ -26,7 +26,11 @@ end
 local function try_source(trusted_path)
 	local exrc = trusted_path .. "/.nvim.lua"
 	if vim.fn.filereadable(exrc) == 1 then
-		dofile(exrc)
+		local ok, err = pcall(dofile, exrc)
+		if not ok then
+			vim.notify("Error loading " .. exrc .. ":\n" .. tostring(err), vim.log.levels.ERROR)
+			return false
+		end
 		return true
 	end
 	return false
