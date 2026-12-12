@@ -1,0 +1,10 @@
+[opener]
+mpv = [
+  { run = 'mpv %s', orphan = true, desc = 'Play with mpv', for = 'unix' },
+]
+
+[open]
+prepend_rules = [
+  { mime = 'audio/*', use = 'mpv' },
+  { mime = 'video/*', use = 'mpv' },
+]
